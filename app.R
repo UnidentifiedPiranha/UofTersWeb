@@ -64,11 +64,21 @@ paired_answers <- function(data, x, y) {
   answers[complete.cases(answers), , drop = FALSE]
 }
 
-spearman_rho <- function(answers) {
+pair_correlations <- function(answers) {
   if (nrow(answers) < 3L || length(unique(answers$x)) < 2L || length(unique(answers$y)) < 2L) {
     return(NULL)
   }
-  cor(answers$x, answers$y, method = "spearman")
+  list(
+    spearman = cor(answers$x, answers$y, method = "spearman"),
+    pearson = cor(answers$x, answers$y, method = "pearson")
+  )
+}
+
+correlation_readout <- function(correlations) {
+  tagList(
+    strong(sprintf("Spearman rank correlation = %.2f.", correlations$spearman)),
+    span(sprintf("Supplementary Pearson r = %.2f.", correlations$pearson))
+  )
 }
 
 survey <- read.csv(
@@ -87,7 +97,7 @@ for (column in names(group_levels)) {
 }
 
 total_responses <- nrow(survey)
-full_financial_rho <- spearman_rho(paired_answers(survey, "expenses_rate", "UofTears_rate"))
+full_financial_rho <- pair_correlations(paired_answers(survey, "expenses_rate", "UofTears_rate"))$spearman
 
 styles <- "
 :root {
@@ -331,7 +341,7 @@ factor_page <- tabPanel(
                    inline = TRUE)
     ),
     div(class = "figure-area", plotOutput("factor_plot", height = "365px")),
-    p(class = "chart-note", "For both questions, 1 means strongly disagree, 4 means neutral, and 7 means strongly agree."),
+    p(class = "chart-note", "For both questions, 1 means strongly disagree, 4 means neutral, and 7 means strongly agree. Spearman compares the ranks of paired ratings. The supplementary Pearson r describes their linear association on the original scale."),
     interpretation("factor_summary"),
     p(class = "analysis-context",
       sprintf("In the original full-sample analysis, financial pressure had the largest positive Spearman rank correlation with 'UofTears' agreement (%.2f). The chart and reading above reflect your current filters.", full_financial_rho))
@@ -426,7 +436,7 @@ question_page <- tabPanel(
                     selected = "UofTears_rate", width = "250px", selectize = FALSE)
       ),
       div(class = "figure-area", plotOutput("pair_plot", height = "380px")),
-      p(class = "chart-note pair-key", "A larger dot means more students gave that exact pair of scores. Both this view and Campus Life & UofTears report Spearman correlation, which compares the ranks of the ratings."),
+      p(class = "chart-note pair-key", "A larger dot means more students gave that exact pair of scores. The dashed line, when shown, is a linear fit to the original 1-7 scores. Spearman compares the ranks of paired ratings. The supplementary Pearson r describes their linear association on the original scale."),
       interpretation("pair_summary"),
       tags$details(
         class = "data-details",
@@ -458,7 +468,7 @@ about_page <- tabPanel(
       tags$li("The website data omit the identifiers used for course verification.")
     ),
     h3("How to interpret the patterns"),
-    p("Both two-question views use Spearman rank correlation. The group chart shows averages and the spread of ratings in this sample. An average based on a small group can change a great deal if only a few answers change.")
+    p("Both two-question views report Spearman rank correlation as the main measure and Pearson r as a supplement. The group chart shows averages and the spread of ratings in this sample. An average based on a small group can change a great deal if only a few answers change.")
   )
 )
 
@@ -707,7 +717,8 @@ server <- function(input, output, session) {
   paired <- reactive({
     factor_code <- req(input$campus_factor)
     answers <- paired_answers(filtered(), factor_code, "UofTears_rate")
-    list(data = answers, label = readable_name(campus_factors, factor_code), rho = spearman_rho(answers))
+    list(data = answers, label = readable_name(campus_factors, factor_code),
+         correlations = pair_correlations(answers))
   })
 
   output$factor_plot <- renderPlot({
@@ -770,11 +781,12 @@ server <- function(input, output, session) {
     if (nrow(filtered()) == 0) return(p(no_matches))
     if (n == 0) return(p("No selected students answered both questions."))
     coverage <- paste(format_count(n), if (n == 1L) "student answered" else "students answered", "both questions.")
-    rho <- current$rho
-    if (is.null(rho)) {
+    correlations <- current$correlations
+    if (is.null(correlations)) {
       return(p(coverage, "There are too few paired answers or too little variation to describe a correlation."))
     }
 
+    rho <- correlations$spearman
     if (round(rho, 2) == 0) {
       direction <- "There is little upward or downward pattern in these answers."
     } else {
@@ -782,7 +794,7 @@ server <- function(input, output, session) {
       direction <- sprintf("Higher ratings for %s tended to go with %s agreement with 'UofTears'.",
                            tolower(current$label), agreement)
     }
-    p(coverage, strong(sprintf("Spearman rank correlation = %.2f.", rho)), direction,
+    p(coverage, correlation_readout(correlations), direction,
       "A pattern in these survey answers does not tell us what caused it.")
   })
 
@@ -1121,10 +1133,16 @@ server <- function(input, output, session) {
       factor(answers$x, levels = 1:7), factor(answers$y, levels = 1:7),
       dnn = c("x", "y")
     )
+    correlations <- if (distinct_items) pair_correlations(answers)
+    trend <- NULL
+    if (!is.null(correlations)) {
+      trend <- data.frame(x = range(answers$x))
+      trend$y <- predict(lm(y ~ x, data = answers), newdata = trend)
+    }
     list(
       distinct_items = distinct_items, counts = possibilities, n = nrow(answers),
       x_label = readable_name(short_items, x), y_label = readable_name(short_items, y),
-      rho = if (distinct_items) spearman_rho(answers)
+      correlations = correlations, trend = trend
     )
   })
 
@@ -1144,7 +1162,13 @@ server <- function(input, output, session) {
     points$y <- as.integer(points$y)
     points <- points[points$students > 0, , drop = FALSE]
     sizes <- unique(round(seq(1, max(points$students), length.out = 4)))
-    ggplot(points, aes(x, y)) +
+    plot <- ggplot(points, aes(x, y))
+    if (!is.null(current$trend)) {
+      plot <- plot + geom_line(data = current$trend, colour = chart_outline(),
+                               linetype = "dashed", linewidth = 0.65)
+    }
+
+    plot +
       geom_point(aes(size = students), shape = 21, fill = chart_colour(),
                  colour = chart_outline(), stroke = 0.55, alpha = 0.9) +
       scale_size_area(name = "Students", max_size = 9, breaks = sizes,
@@ -1156,7 +1180,7 @@ server <- function(input, output, session) {
       chart_theme(if (width < 420) 9 else 11) +
       theme(legend.position = "bottom")
   }, res = 96,
-  alt = "Scatter plot of two agreement scores. A larger dot represents more students with those exact answers.")
+  alt = "Scatter plot of two agreement scores. Larger dots represent more students, and a dashed line shows the fitted linear trend when available.")
 
   output$pair_summary <- renderUI({
     current <- selected_pair()
@@ -1165,10 +1189,11 @@ server <- function(input, output, session) {
     if (current$n == 0) return(p(no_pairs))
     coverage <- paste(format_count(current$n),
                       if (current$n == 1L) "student answered" else "students answered", "both questions.")
-    rho <- current$rho
-    if (is.null(rho)) {
+    correlations <- current$correlations
+    if (is.null(correlations)) {
       return(p(coverage, "There are too few paired answers or too little variation to describe a correlation."))
     }
+    rho <- correlations$spearman
     direction <- "There is little upward or downward pattern in these answers."
     if (round(rho, 2) != 0) {
       direction <- sprintf(
@@ -1176,7 +1201,7 @@ server <- function(input, output, session) {
         if (rho > 0) "higher" else "lower"
       )
     }
-    p(coverage, strong(sprintf("Spearman rank correlation = %.2f.", rho)), direction,
+    p(coverage, correlation_readout(correlations), direction,
       "A pattern in these survey answers does not tell us what caused it.")
   })
 
