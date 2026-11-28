@@ -353,7 +353,7 @@ group_page <- tabPanel(
   tags$section(
     class = "panel-surface", `aria-labelledby` = "groups-heading",
     h2(id = "groups-heading", "How did student groups compare?"),
-    p(class = "lede", "Box plots show how 'UofTears' ratings varied within each group. The large dots mark the group averages."),
+    p(class = "lede", "Box plots showing how 'UofTears' ratings varied within each group. The large dots mark the group averages."),
     div(class = "toolbar",
         selectInput("group_by", "Compare by", choices = demographics,
                     width = "240px", selectize = FALSE)),
@@ -457,19 +457,19 @@ about_page <- tabPanel(
   "About the Survey", value = "about",
   tags$section(
     class = "about-surface", `aria-labelledby` = "about-heading",
-    h2(id = "about-heading", "About the survey"),
-    p(sprintf("Group UofTers collected %s responses from students in STA304H5 in Fall 2026. The survey used a seven-point agreement scale and asked about the 'UofTears' nickname and aspects of university life.", total_responses)),
+    h2(id = "about-heading", "About the Survey"),
+    p(sprintf("Group UofTers collected %s responses from students enrolled in STA304H5 at the University of Toronto Mississauga during the Fall 2026 semester. The survey used a seven-point agreement scale and asked students about their agreement with the 'UofTears' nickname and certain aspects of university life.", total_responses)),
     h3("Who the results describe"),
-    p("The study proposal describes a Google Forms survey for the STA304H5 class. Students chose whether to respond, so this is a voluntary sample and not a random sample of the class. The findings describe the respondents from that class and should be generalized with caution."),
-    h3("How the data were prepared"),
+    p("The study proposal describes a Google Forms survey conducted on this STA304H5 class. It should be known that students voluntarily responded and so this is not a true random sample of the entire class. The findings are based solely on the respondents and should be generalized with caution."),
+    h3("How the data was prepared"),
     tags$ul(
       tags$li("The website keeps the CGPA ranges used in the questionnaire. Five students chose not to disclose their CGPA."),
       tags$li("Paid work is grouped into 0, 1-15, and 16+ hours per week. One reported value of 100 hours was treated as unavailable for work-hour comparisons. The student's other answers were retained."),
       tags$li("Students with unavailable work hours or undisclosed CGPA remain in the survey and campus-life analyses when their filter options are selected."),
-      tags$li("The website data omit the identifiers used for course verification.")
+      tags$li("The website data omits the identifiers used for course verification.")
     ),
     h3("How to interpret the patterns"),
-    p("Both two-question views report Spearman rank correlation as the main measure and Pearson r as a supplement. The group chart shows averages and the spread of ratings in this sample. An average based on a small group can change a great deal if only a few answers change.")
+    p("Both two-question views report Spearman rank correlation as the main measure and Pearson r as a supplement. The group chart shows averages and the spread of ratings in the sample. An average based on a small group can change a great deal if only a few answers change.")
   )
 )
 
@@ -489,7 +489,7 @@ ui <- fluidPage(
     div(class = "hero",
         div(class = "site-width hero-inner",
             h1("Is 'UofTears' Real?"),
-            p("Does the nickname describe students' experiences? Explore what one STA304H5 class reported about life at university.")))
+            p("Does this nickname describe students' experiences while attending the University of Toronto? Explore what one STA304H5 class reported about this statement.")))
   ),
   tags$main(
     class = "site-width layout",
