@@ -59,6 +59,18 @@ readable_name <- function(labels, code) names(labels)[match(code, labels)]
 format_count <- function(n) format(n, trim = TRUE, big.mark = ",")
 format_percent <- function(value) sprintf("%.1f%%", 100 * value)
 
+paired_answers <- function(data, x, y) {
+  answers <- data.frame(x = data[[x]], y = data[[y]])
+  answers[complete.cases(answers), , drop = FALSE]
+}
+
+spearman_rho <- function(answers) {
+  if (nrow(answers) < 3L || length(unique(answers$x)) < 2L || length(unique(answers$y)) < 2L) {
+    return(NULL)
+  }
+  cor(answers$x, answers$y, method = "spearman")
+}
+
 survey <- read.csv(
   "Dataset_UofTers_Web.csv",
   colClasses = c(rep("integer", length(survey_items)), rep("character", length(demographics))),
@@ -75,9 +87,7 @@ for (column in names(group_levels)) {
 }
 
 total_responses <- nrow(survey)
-full_pairs <- survey[c("expenses_rate", "UofTears_rate")]
-full_financial_rho <- cor(full_pairs[[1]], full_pairs[[2]], method = "spearman",
-                          use = "complete.obs")
+full_financial_rho <- spearman_rho(paired_answers(survey, "expenses_rate", "UofTears_rate"))
 
 styles <- "
 :root {
@@ -324,7 +334,7 @@ factor_page <- tabPanel(
     p(class = "chart-note", "For both questions, 1 means strongly disagree, 4 means neutral, and 7 means strongly agree."),
     interpretation("factor_summary"),
     p(class = "analysis-context",
-      sprintf("In the original full-sample analysis, financial pressure had the largest positive rank correlation with 'UofTears' agreement (%.2f). The chart and reading above reflect your current filters.", full_financial_rho))
+      sprintf("In the original full-sample analysis, financial pressure had the largest positive Spearman rank correlation with 'UofTears' agreement (%.2f). The chart and reading above reflect your current filters.", full_financial_rho))
   )
 )
 
@@ -333,15 +343,16 @@ group_page <- tabPanel(
   tags$section(
     class = "panel-surface", `aria-labelledby` = "groups-heading",
     h2(id = "groups-heading", "How did student groups compare?"),
-    p(class = "lede", "Each dot is a group's average answer to the 'UofTears' question."),
+    p(class = "lede", "Box plots show how 'UofTears' ratings varied within each group. The large dots mark the group averages."),
     div(class = "toolbar",
         selectInput("group_by", "Compare by", choices = demographics,
                     width = "240px", selectize = FALSE)),
     div(class = "figure-area", plotOutput("group_plot", height = "300px")),
-    p(class = "chart-note", "The dashed line marks the neutral answer of 4. The n beside each group is its number of valid answers."),
+    p(class = "chart-note", "Each box spans the middle half of ratings and its dark line marks the median. Small dots show unusually low or high ratings beyond the whiskers. The dashed line marks neutral (4). Each n counts valid answers."),
     interpretation("group_summary"),
     p(class = "analysis-context",
-      "In the full-sample EDA, average agreement was lower in each successive CGPA range. The chart above describes the students in your current selection.")
+      strong("Full-sample EDA."),
+      "Of the three one-way ANOVAs, only CGPA range showed a statistically significant difference in mean agreement (p = 0.003). Average agreement generally fell as CGPA rose. The p-values were 0.124 for student status and 0.329 for weekly paid work. Only 7 students reported working 16+ hours per week. The chart reflects your current filters.")
   )
 )
 
@@ -415,7 +426,7 @@ question_page <- tabPanel(
                     selected = "UofTears_rate", width = "250px", selectize = FALSE)
       ),
       div(class = "figure-area", plotOutput("pair_plot", height = "380px")),
-      p(class = "chart-note pair-key", "A larger dot means more students gave that exact pair of scores. The dashed line shows the fitted linear trend when it can be estimated."),
+      p(class = "chart-note pair-key", "A larger dot means more students gave that exact pair of scores. Both this view and Campus Life & UofTears report Spearman correlation, which compares the ranks of the ratings."),
       interpretation("pair_summary"),
       tags$details(
         class = "data-details",
@@ -447,7 +458,7 @@ about_page <- tabPanel(
       tags$li("The website data omit the identifiers used for course verification.")
     ),
     h3("How to interpret the patterns"),
-    p("The campus-life chart describes how two answers vary together. The group chart shows observed averages in this sample. A small group can change a great deal if only a few answers change.")
+    p("Both two-question views use Spearman rank correlation. The group chart shows averages and the spread of ratings in this sample. An average based on a small group can change a great deal if only a few answers change.")
   )
 )
 
@@ -695,10 +706,8 @@ server <- function(input, output, session) {
 
   paired <- reactive({
     factor_code <- req(input$campus_factor)
-    current <- filtered()
-    data <- data.frame(campus = current[[factor_code]], experience = current$UofTears_rate)
-    data <- data[complete.cases(data), , drop = FALSE]
-    list(data = data, label = readable_name(campus_factors, factor_code))
+    answers <- paired_answers(filtered(), factor_code, "UofTears_rate")
+    list(data = answers, label = readable_name(campus_factors, factor_code), rho = spearman_rho(answers))
   })
 
   output$factor_plot <- renderPlot({
@@ -708,8 +717,8 @@ server <- function(input, output, session) {
       need(nrow(current$data) > 0, "No selected students answered both questions.")
     )
     width <- session$clientData$output_factor_plot_width
-    counts <- table(factor(current$data$campus, levels = 1:7),
-                    factor(current$data$experience, levels = 1:7))
+    counts <- table(factor(current$data$x, levels = 1:7),
+                    factor(current$data$y, levels = 1:7))
     tiles <- expand.grid(campus = 1:7, experience = 1:7)
     tiles$count <- as.integer(counts)
     tiles$denominator <- rowSums(counts)[tiles$campus]
@@ -761,12 +770,11 @@ server <- function(input, output, session) {
     if (nrow(filtered()) == 0) return(p(no_matches))
     if (n == 0) return(p("No selected students answered both questions."))
     coverage <- paste(format_count(n), if (n == 1L) "student answered" else "students answered", "both questions.")
-    if (n < 3L || length(unique(current$data$campus)) < 2L ||
-        length(unique(current$data$experience)) < 2L) {
+    rho <- current$rho
+    if (is.null(rho)) {
       return(p(coverage, "There are too few paired answers or too little variation to describe a correlation."))
     }
 
-    rho <- cor(current$data$campus, current$data$experience, method = "spearman")
     if (round(rho, 2) == 0) {
       direction <- "There is little upward or downward pattern in these answers."
     } else {
@@ -774,7 +782,7 @@ server <- function(input, output, session) {
       direction <- sprintf("Higher ratings for %s tended to go with %s agreement with 'UofTears'.",
                            tolower(current$label), agreement)
     }
-    p(coverage, direction, sprintf("(Rank correlation %.2f.)", rho),
+    p(coverage, strong(sprintf("Spearman rank correlation = %.2f.", rho)), direction,
       "A pattern in these survey answers does not tell us what caused it.")
   })
 
@@ -793,7 +801,7 @@ server <- function(input, output, session) {
       n = unname(lengths(scores)),
       mean = unname(vapply(scores, mean, numeric(1)))
     )
-    list(data = groups, label = readable_name(demographics, column), excluded = sum(!keep))
+    list(data = groups, scores = scores, label = readable_name(demographics, column), excluded = sum(!keep))
   })
 
   output$group_plot <- renderPlot({
@@ -807,24 +815,31 @@ server <- function(input, output, session) {
     axis_text <- paste0(groups$group, "  (n = ", groups$n, ")")
     groups$axis_name <- factor(axis_text, levels = rev(axis_text))
     groups$mean_label <- sprintf("%.2f", groups$mean)
-    text_gap <- if (width < 420) 0.29 else 0.16
-    groups$text_x <- ifelse(groups$mean > 5.9, groups$mean - text_gap, groups$mean + text_gap)
-    groups$text_side <- as.integer(groups$mean > 5.9)
+    groups$label_hjust <- ifelse(groups$mean < 1.5, 0, ifelse(groups$mean > 6.5, 1, 0.5))
+    observations <- data.frame(
+      axis_name = rep(groups$axis_name, groups$n),
+      rating = unlist(current$scores, use.names = FALSE)
+    )
 
-    ggplot(groups, aes(mean, axis_name)) +
+    ggplot(observations, aes(rating, axis_name)) +
       geom_vline(xintercept = 4, linetype = "dashed", colour = "#75849e", linewidth = 0.65) +
-      geom_point(size = if (width < 420) 3.2 else 4.0, shape = 21, fill = chart_colour(),
+      geom_boxplot(orientation = "y", width = 0.32, linewidth = 0.55,
+                   fill = mix_colours(chart_colour(), "#ffffff", 0.84), colour = chart_outline(),
+                   outlier.size = 1.4, outlier.alpha = 0.85) +
+      geom_point(data = groups, aes(x = mean), size = if (width < 420) 3.2 else 4.0,
+                 shape = 21, fill = chart_colour(),
                  colour = chart_outline(), stroke = 0.55) +
-      geom_text(aes(x = text_x, label = mean_label, hjust = text_side),
+      geom_text(data = groups, aes(x = mean, label = mean_label, hjust = label_hjust),
+                nudge_y = 0.23, vjust = 0,
                 size = if (width < 420) 2.9 else 3.55, colour = "#182d52") +
       scale_x_continuous(breaks = 1:7, expand = expansion(add = 0.12)) +
       scale_y_discrete(expand = expansion(add = 0.65)) +
       coord_cartesian(xlim = c(1, 7)) +
-      labs(title = chart_title(paste("Average 'UofTears' agreement by", current$label), width),
-           x = "Average 'UofTears' agreement (1-7)", y = current$label) +
+      labs(title = chart_title(paste("'UofTears' agreement by", current$label), width),
+           x = "'UofTears' agreement rating (1-7)", y = current$label) +
       chart_theme(if (width < 420) 9 else 11)
   }, res = 96,
-  alt = "Dot chart showing the average 'UofTears' rating and valid answer count for each selected student group.")
+  alt = "Box plots showing the spread of 'UofTears' ratings by group, with a large dot for each mean and a valid answer count for each group.")
 
   output$group_summary <- renderUI({
     current <- grouped()
@@ -1101,20 +1116,15 @@ server <- function(input, output, session) {
     x <- req(input$pair_x)
     y <- req(input$pair_y)
     distinct_items <- x != y
-    current <- filtered()
-    answers <- data.frame(x = current[[x]], y = current[[y]])
-    answers <- answers[complete.cases(answers), , drop = FALSE]
+    answers <- paired_answers(filtered(), x, y)
     possibilities <- table(
       factor(answers$x, levels = 1:7), factor(answers$y, levels = 1:7),
       dnn = c("x", "y")
     )
-    can_fit <- distinct_items && nrow(answers) >= 3L &&
-      length(unique(answers$x)) > 1L && length(unique(answers$y)) > 1L
     list(
       distinct_items = distinct_items, counts = possibilities, n = nrow(answers),
       x_label = readable_name(short_items, x), y_label = readable_name(short_items, y),
-      fit = if (can_fit) coef(lm(y ~ x, data = answers)),
-      r = if (can_fit) cor(answers$x, answers$y, method = "pearson")
+      rho = if (distinct_items) spearman_rho(answers)
     )
   })
 
@@ -1134,15 +1144,7 @@ server <- function(input, output, session) {
     points$y <- as.integer(points$y)
     points <- points[points$students > 0, , drop = FALSE]
     sizes <- unique(round(seq(1, max(points$students), length.out = 4)))
-    plot <- ggplot(points, aes(x, y))
-    if (!is.null(current$fit)) {
-      plot <- plot + geom_abline(
-        intercept = current$fit[[1]], slope = current$fit[[2]],
-        colour = chart_outline(), linetype = "dashed", linewidth = 0.65
-      )
-    }
-
-    plot +
+    ggplot(points, aes(x, y)) +
       geom_point(aes(size = students), shape = 21, fill = chart_colour(),
                  colour = chart_outline(), stroke = 0.55, alpha = 0.9) +
       scale_size_area(name = "Students", max_size = 9, breaks = sizes,
@@ -1163,18 +1165,19 @@ server <- function(input, output, session) {
     if (current$n == 0) return(p(no_pairs))
     coverage <- paste(format_count(current$n),
                       if (current$n == 1L) "student answered" else "students answered", "both questions.")
-    if (is.null(current$r)) {
-      return(p(coverage, "At least three paired responses and some variation on both questions are needed to show the linear trend."))
+    rho <- current$rho
+    if (is.null(rho)) {
+      return(p(coverage, "There are too few paired answers or too little variation to describe a correlation."))
     }
-    direction <- "There is little overall linear trend in these answers."
-    if (round(current$r, 2) != 0) {
+    direction <- "There is little upward or downward pattern in these answers."
+    if (round(rho, 2) != 0) {
       direction <- sprintf(
         "Higher scores on the horizontal axis tended to go with %s scores on the vertical axis.",
-        if (current$r > 0) "higher" else "lower"
+        if (rho > 0) "higher" else "lower"
       )
     }
-    p(coverage, strong(sprintf("Pearson r = %.2f.", current$r)), direction,
-      "This describes a linear pattern in the recorded 1-7 scores. It does not establish causation.")
+    p(coverage, strong(sprintf("Spearman rank correlation = %.2f.", rho)), direction,
+      "A pattern in these survey answers does not tell us what caused it.")
   })
 
   output$pair_counts <- renderUI({
