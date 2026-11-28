@@ -312,8 +312,8 @@ response_page <- tabPanel(
       class = "toolbar",
       selectInput("survey_item", "Survey statement", choices = survey_items,
                   width = "360px", selectize = FALSE),
-      selectInput("response_scale", "Y-axis scale", c("Automatic" = "auto", "Set a maximum" = "manual"),
-                  width = "155px", selectize = FALSE),
+      radioButtons("response_scale", "Y-axis scale", c("Automatic" = "auto", "Set a maximum" = "manual"),
+                   inline = TRUE),
       conditionalPanel(
         "input.response_scale === 'manual'",
         numericInput("response_limit", "Y-axis maximum", value = min(30L, total_responses),
@@ -405,6 +405,7 @@ question_page <- tabPanel(
             "The dark line marks the median and the box covers the middle half of ratings. Larger dots below each box show ratings given by more students.")
         )
       ),
+      interpretation("focus_summary"),
       tags$details(
         class = "data-details",
         tags$summary("Group statistics and exact response counts"),
@@ -459,7 +460,7 @@ about_page <- tabPanel(
     h2(id = "about-heading", "About the survey"),
     p(sprintf("Group UofTers collected %s responses from students in STA304H5 in Fall 2026. The survey used a seven-point agreement scale and asked about the 'UofTears' nickname and aspects of university life.", total_responses)),
     h3("Who the results describe"),
-    p("The study proposal describes a Google Forms survey for the STA304H5 class. The findings describe the respondents from that class and should be generalized with caution."),
+    p("The study proposal describes a Google Forms survey for the STA304H5 class. Students chose whether to respond, so this is a voluntary sample and not a random sample of the class. The findings describe the respondents from that class and should be generalized with caution."),
     h3("How the data were prepared"),
     tags$ul(
       tags$li("The website keeps the CGPA ranges used in the questionnaire. Five students chose not to disclose their CGPA."),
@@ -921,6 +922,24 @@ server <- function(input, output, session) {
       lapply(seq_along(labels), function(i) {
         div(class = "focus-metric", strong(values[i]), span(labels[i]))
       })
+    )
+  })
+
+  output$focus_summary <- renderUI({
+    scores <- focus_answers()$scores
+    if (nrow(filtered()) == 0) return(p(no_matches))
+    if (!length(scores)) return(p("No selected students have a valid rating for this statement."))
+    n <- length(scores)
+    agree <- mean(scores >= 5L)
+    disagree <- mean(scores <= 3L)
+    leaning <- if (agree > disagree) "more students agreed than disagreed" else if (agree < disagree) "more students disagreed than agreed" else "as many students agreed as disagreed"
+    p(
+      sprintf("For \"%s\", %s:", readable_name(survey_items, input$focus_question), leaning),
+      strong(format_percent(agree)), "chose 5-7 (some level of agreement) and",
+      strong(format_percent(disagree)), sprintf("chose 1-3 (some level of disagreement), out of %s valid %s.",
+                                                 format_count(n), if (n == 1L) "answer" else "answers"),
+      sprintf("The middle answer (median) was %g out of 7.", median(scores)),
+      "The box plots show whether the selected groups answered differently."
     )
   })
 
